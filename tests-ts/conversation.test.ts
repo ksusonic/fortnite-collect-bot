@@ -8,6 +8,7 @@ import {
   vi,
 } from "vitest";
 import type { Update } from "grammy/types";
+import { MockLanguageModelV4 } from "ai/test";
 import {
   createBot,
   enqueue,
@@ -32,6 +33,7 @@ import {
 } from "../src/bot/services/conversation-memory";
 import { DEFAULT_ROAST_POLICY } from "../src/bot/services/roast-policy";
 const mocks = vi.hoisted(() => ({
+  agentModel: vi.fn(),
   intent: vi.fn(),
   decision: vi.fn(),
   extract: vi.fn(),
@@ -39,6 +41,10 @@ const mocks = vi.hoisted(() => ({
   store: vi.fn(),
   legacy: vi.fn(),
   search: vi.fn(),
+}));
+vi.mock("../src/bot/services/agent-model", async (original) => ({
+  ...(await original<typeof import("../src/bot/services/agent-model")>()),
+  createAgentModel: mocks.agentModel,
 }));
 vi.mock("../src/bot/services/conversation-model", async (original) => ({
   ...(await original<
@@ -210,28 +216,167 @@ const url = process.env.TEST_DATABASE_URL;
       bot.api.config.use(telegramTransformer);
       return bot;
     }
-    async function run(payload: Update, version = 2) {
+    async function run(payload: Update, version: number | "current" = 2) {
       const client = bot();
-      const item = {
-        id: `update:${payload.update_id}`,
-        kind: "update",
-        chat_id: chat,
-        status: "pending",
-        payload: payload as unknown as Record<string, unknown>,
-      };
-      const result = await invocation(chat, async () => {
-        await enqueue(item.id, "update", chat, payload);
-        await raw("UPDATE work_items SET conversation_version=$2 WHERE id=$1", [
-          item.id,
-          version,
-        ]);
-        return executeItem(item, client);
+      const id = `update:${payload.update_id}`;
+      return invocation(chat, async () => {
+        await enqueue(id, "update", chat, payload);
+        if (version !== "current")
+          await raw(
+            "UPDATE work_items SET conversation_version=$2 WHERE id=$1",
+            [id, version],
+          );
+        const {
+          rows: [item],
+        } = await raw<Parameters<typeof executeItem>[0]>(
+          "SELECT id,kind,chat_id,status,payload FROM work_items WHERE id=$1",
+          [id],
+        );
+        const result = await executeItem(item, client);
+        return { item, client, result };
       });
-      return { item, client, result };
     }
     async function source(id: number, thread = 0) {
       return invocation(chat, () => sourceByRef(chat, thread, `s:${id}`, now));
     }
+    it("honors caption mentions in a muted chat, searches the topic and replays the agent answer once", async () => {
+      await invocation(chat, async () => {
+        await raw(
+          `INSERT INTO roast_profiles(chat_id,preferences) VALUES($1,'{"proactive":false}')`,
+          [chat],
+        );
+        await raw(
+          `INSERT INTO conversation_messages(chat_id,message_id,user_id,name,text,thread_id,sent_at)
+           VALUES ($1,1,7,'Даня','Ставим маяк у водопада',10,to_timestamp($2)),
+                  ($1,2,7,'Даня','Это маяк из другой темы',20,to_timestamp($2)),
+                  (-10067890,1,7,'Даня','Это маяк из другого чата',10,to_timestamp($2))`,
+          [chat, now - 86400],
+        );
+        await raw(
+          `INSERT INTO conversation_messages(chat_id,message_id,user_id,name,text,thread_id,sent_at)
+           SELECT $1,i,8,'Саша','Другая беседа',10,to_timestamp($2)
+           FROM generate_series(3,32) i`,
+          [chat, now - 60],
+        );
+      });
+      const usage = {
+        inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
+        outputTokens: { total: 5, text: 5, reasoning: 0 },
+      };
+      const model = new MockLanguageModelV4({
+        doGenerate: [
+          {
+            content: [
+              {
+                type: "tool-call",
+                toolCallId: "lookup",
+                toolName: "search_chat",
+                input: JSON.stringify({ queries: ["маяк"] }),
+              },
+            ],
+            finishReason: { unified: "tool-calls", raw: "tool_calls" },
+            usage,
+            warnings: [],
+          },
+          {
+            content: [
+              {
+                type: "text",
+                text: JSON.stringify({
+                  action: "reply",
+                  text: "У <водопада>",
+                  reply_ref: "s:1",
+                  sources: ["s:1"],
+                }),
+              },
+            ],
+            finishReason: { unified: "stop", raw: "stop" },
+            usage,
+            warnings: [],
+          },
+        ],
+      });
+      mocks.agentModel.mockReturnValue(model);
+      mocks.intent.mockResolvedValue({
+        addressed: true,
+        recipient: "bot",
+        operation: "reply",
+        search: { queries: ["маяк"] },
+      });
+      const caption = "А где был маяк, @fort_bot?";
+      const post = update(33, caption, 7, 10);
+      post.message!.caption = caption;
+      post.message!.caption_entities = [
+        { type: "mention", offset: caption.indexOf("@"), length: 9 },
+      ];
+      delete post.message!.text;
+      const externalStep = Work.prototype.externalStep;
+      const interruption = vi
+        .spyOn(Work.prototype, "externalStep")
+        .mockImplementation(function (this: Work, name, read) {
+          if (name === "conversation-agent-model-v3-1")
+            throw new Error("interrupted before the second model turn");
+          return externalStep.call(this, name, read);
+        });
+      const { item, client, result } = await run(post, "current");
+      interruption.mockRestore();
+      expect(result).toBe("failed");
+      expect(model.doGenerateCalls).toHaveLength(1);
+      expect(calls.filter((c) => c.method === "sendMessage")).toHaveLength(0);
+      await invocation(chat, () =>
+        raw(
+          "UPDATE conversation_messages SET text='Перенесли маяк в лес' WHERE chat_id=$1 AND message_id=1",
+          [chat],
+        ),
+      );
+      expect(await invocation(chat, () => executeItem(item, client))).toBe(
+        "complete",
+      );
+      expect(model.doGenerateCalls).toHaveLength(2);
+      expect(JSON.stringify(model.doGenerateCalls[0]!.prompt)).not.toContain(
+        "Ставим маяк у водопада",
+      );
+      const afterSearch = JSON.stringify(model.doGenerateCalls[1]!.prompt);
+      expect(afterSearch).toContain("Ставим маяк у водопада");
+      expect(afterSearch).not.toContain("Перенесли маяк в лес");
+      expect(afterSearch).not.toMatch(/маяк из друг/);
+      expect(mocks.decision).not.toHaveBeenCalled();
+      expect(await source(33, 10)).toMatchObject({ text: caption });
+      const sent = calls.find((c) => c.method === "sendMessage")!.payload;
+      expect(sent).toMatchObject({
+        reply_parameters: { message_id: 1 },
+        message_thread_id: 10,
+      });
+      expect(sent.text).toContain("&lt;водопада&gt;");
+      expect(sent.text).toContain("https://t.me/c/12345/1");
+      expect(await invocation(chat, () => executeItem(item, client))).toBe(
+        "complete",
+      );
+      expect(model.doGenerateCalls).toHaveLength(2);
+      expect(calls.filter((c) => c.method === "sendMessage")).toHaveLength(1);
+    });
+    it("keeps proactive messages and explicit memory requests outside the agent", async () => {
+      await run(update(1, "Десант в сборе"), "current");
+      expect(mocks.decision).toHaveBeenCalledOnce();
+      mocks.intent.mockResolvedValue({
+        addressed: true,
+        operation: "remember",
+        search: { queries: [] },
+      });
+      mocks.decision.mockResolvedValue({
+        action: "remember",
+        text: "Ок",
+        source_ref: "s:2",
+        content: "Играю вечером",
+        expires_at: null,
+        sources: [],
+      });
+      await run(update(2, "Запомни: я играю вечером"), "current");
+      expect(calls.find((c) => c.method === "sendMessage")?.payload.text).toBe(
+        "Запомнил.",
+      );
+      expect(mocks.agentModel).not.toHaveBeenCalled();
+    });
     it("does not generate a reply addressed to another participant", async () => {
       mocks.intent.mockResolvedValue({
         addressed: false,

@@ -25,8 +25,8 @@ export interface ConversationState {
   proactive_at?: number | null;
   reacted_at?: number | null;
 }
-export function usesConversation(): boolean {
-  return maybeCurrent()?.work?.conversationVersion === 2;
+export function usesConversation(minVersion = 2): boolean {
+  return (maybeCurrent()?.work?.conversationVersion ?? 1) >= minVersion;
 }
 export async function archiveMessage(ctx: Context): Promise<void> {
   const message = ctx.message ?? ctx.editedMessage;

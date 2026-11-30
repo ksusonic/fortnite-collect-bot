@@ -259,7 +259,7 @@ export function parseConversationDecision(
   }
   return null;
 }
-export async function decideConversation(data: {
+export interface ConversationInput {
   text: string;
   user: number;
   now: number;
@@ -273,11 +273,10 @@ export async function decideConversation(data: {
   memories: string[];
   allowed_reactions: ConversationReaction[];
   allow_proactive_reply: boolean;
-}): Promise<ConversationDecision | null> {
-  const sources = [...data.history, ...data.candidates];
-  const result = await json(
-    `${dataRules}
-Факт о релизе: ${gtaReleaseContext(data.now)}.
+}
+export function conversationInstructions(now: number): string {
+  return `${dataRules}
+Факт о релизе: ${gtaReleaseContext(now)}.
 Ты участник чата друзей. Отвечай по-русски коротко и по делу. На фактический вопрос дай полезный ответ,
 не превращай его в обязательный roast. Для шутки или просьбы "разнеси" используй стиль ниже.
 ${SYSTEM_PROMPT}
@@ -319,7 +318,14 @@ update только при явной просьбе менять будущее
 length:brief|normal|detailed,tone:gentle|sharp,profanity:boolean. Разовая просьба о шутке не меняет настройки.
 Правила полезного ответа и предпочтений в этом разделе имеют приоритет над стилем roast выше.
 Без обращения выбирай skip, если нет действительно уместной короткой реплики. Не реагируй на каждое сообщение.
-Ожидающий вопрос относится только к текущему автору.`,
+Ожидающий вопрос относится только к текущему автору.`;
+}
+export async function decideConversation(
+  data: ConversationInput,
+): Promise<ConversationDecision | null> {
+  const sources = [...data.history, ...data.candidates];
+  const result = await json(
+    conversationInstructions(data.now),
     data,
     data.addressed ? 35 : 10,
   );
