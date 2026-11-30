@@ -149,6 +149,7 @@ it("extracts only sourced facts with usable expiration dates", () => {
 it("recognizes names at the start and builds only valid Telegram message links", () => {
   expect(addressedByName("Грок, а почему?", "Fort", "fort_bot")).toBe(true);
   expect(addressedByName("эй Грок расскажи", "Fort", "fort_bot")).toBe(true);
+  expect(addressedByName("Грок", "Fort", undefined)).toBe(true);
   expect(addressedByName("мой друг Грок", "Fort", "fort_bot")).toBe(false);
   expect(messageLink(-10012345, "supergroup", undefined, 42)).toBe(
     "https://t.me/c/12345/42",

@@ -34,13 +34,15 @@ export async function maybeRoast(ctx: Context): Promise<void> {
     replied?.message_id,
   );
   const me = ctx.me;
+  const botUsername = me.username?.toLowerCase();
   const mentioned = (message.entities ?? []).some((entity) =>
     entity.type === "text_mention"
       ? entity.user?.id === me.id
       : entity.type === "mention" &&
+        botUsername !== undefined &&
         message
           .text!.slice(entity.offset, entity.offset + entity.length)
-          .toLowerCase() === `@${me.username.toLowerCase()}`,
+          .toLowerCase() === `@${botUsername}`,
   );
   const addressed = mentioned || replied?.from?.id === me.id;
   const profile = await loadRoastProfile(chat);

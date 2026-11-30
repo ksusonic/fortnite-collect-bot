@@ -51,11 +51,11 @@ export function messageLink(
 export function addressedByName(
   text: string,
   firstName: string,
-  username: string,
+  username: string | undefined,
 ): boolean {
   const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const names = [firstName, username, "грок", "grok"]
-    .filter((n) => n.trim().length >= 3)
+    .filter((n): n is string => !!n && n.trim().length >= 3)
     .map(escape);
   return new RegExp(
     `^(?:эй[, ]+)?(?:${names.join("|")})(?=[\\s,:!?]|$)`,
@@ -86,14 +86,16 @@ export async function maybeRoast(ctx: Context): Promise<void> {
   const now = await valueCheckpoint("conversation-now-v2", nowSeconds);
   const state = await stateFor(chat, thread);
   const agentVersion = usesConversation(3);
+  const botUsername = ctx.me.username?.toLowerCase();
   const entities =
     message.entities ?? (agentVersion ? message.caption_entities : undefined);
   const mentioned = (entities ?? []).some((e) =>
     e.type === "text_mention"
       ? e.user.id === ctx.me.id
       : e.type === "mention" &&
+        botUsername !== undefined &&
         message.text!.slice(e.offset, e.offset + e.length).toLowerCase() ===
-          `@${ctx.me.username.toLowerCase()}`,
+          `@${botUsername}`,
   );
   const continuation =
     state.dialogue_user_id === user && (state.dialogue_until ?? 0) >= now;
