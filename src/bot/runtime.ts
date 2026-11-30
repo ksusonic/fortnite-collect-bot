@@ -100,7 +100,8 @@ export async function enqueue(
 ) {
   await raw(
     `INSERT INTO work_items(id,kind,chat_id,payload,conversation_version) VALUES ($1,$2,$3,
-       CASE WHEN $2 IN ('update','gathering') THEN $4::jsonb || '{"fortnite_gatherings":true}'::jsonb ELSE $4::jsonb END,2) ON CONFLICT(id) DO NOTHING`,
+       CASE WHEN $2 IN ('update','gathering') THEN $4::jsonb || '{"fortnite_gatherings":true}'::jsonb ELSE $4::jsonb END,
+       CASE WHEN $2='update' THEN 3 ELSE 2 END) ON CONFLICT(id) DO NOTHING`,
     [id, kind, chat, JSON.stringify(payload)],
   );
 }

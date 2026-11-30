@@ -14,7 +14,9 @@ import { loadRoastProfile, saveRoastProfile } from "../services/roast-profile";
 import {
   decideConversation,
   interpretConversation,
+  type ConversationDecision,
 } from "../services/conversation-model";
+import { runConversationAgent } from "../services/conversation-agent";
 import {
   usesConversation,
   stateFor,
@@ -83,7 +85,10 @@ export async function maybeRoast(ctx: Context): Promise<void> {
     user = ctx.from.id;
   const now = await valueCheckpoint("conversation-now-v2", nowSeconds);
   const state = await stateFor(chat, thread);
-  const mentioned = (message.entities ?? []).some((e) =>
+  const agentVersion = usesConversation(3);
+  const entities =
+    message.entities ?? (agentVersion ? message.caption_entities : undefined);
+  const mentioned = (entities ?? []).some((e) =>
     e.type === "text_mention"
       ? e.user.id === ctx.me.id
       : e.type === "mention" &&
@@ -92,10 +97,12 @@ export async function maybeRoast(ctx: Context): Promise<void> {
   );
   const continuation =
     state.dialogue_user_id === user && (state.dialogue_until ?? 0) >= now;
+  const opening = message.text.trim();
   const direct =
     /^(?:запомни|забудь|откуда (?:ты )?(?:знаешь|это знаешь|это взял))(?:\s|[,.!?]|$)/iu.test(
-      message.text.trim(),
+      opening,
     ) ||
+    (agentVersion && /^(?:запомни|забудь):/iu.test(opening)) ||
     mentioned ||
     message.reply_to_message?.from?.id === ctx.me.id ||
     addressedByName(message.text, ctx.me.first_name, ctx.me.username);
@@ -139,9 +146,11 @@ export async function maybeRoast(ctx: Context): Promise<void> {
     state.reacted_at == null || now - state.reacted_at >= 300;
   if (!addressed && (!intent || (!allowReply && !allowReaction))) return;
   if (addressed) await ctx.api.sendChatAction(chat, "typing");
-  const candidates = intent
-    ? await searchSources(chat, thread, now, intent.search)
-    : [];
+  const agentTurn = agentVersion && addressed && intent?.operation === "reply";
+  const candidates =
+    intent && !agentTurn
+      ? await searchSources(chat, thread, now, intent.search)
+      : [];
   // The received reply is archived from Telegram itself, even if older than our
   // search window. Its original date and tombstone still apply.
   const replySource = message.reply_to_message
@@ -180,30 +189,41 @@ export async function maybeRoast(ctx: Context): Promise<void> {
   );
   const reactions =
     addressed || allowReaction ? await allowedReactions(ctx) : [];
-  const decision = intent
-    ? await externalCheckpoint("conversation-decision-v2", () =>
-        decideConversation({
-          text: message.text!,
-          user,
-          now,
-          addressed,
-          recipient: intent.recipient,
-          operation: intent.operation,
-          preferences,
-          pending,
-          history,
-          candidates,
-          memories,
-          allowed_reactions: reactions,
-          allow_proactive_reply: addressed || allowReply,
-        }),
-      )
-    : null;
+  const sources = [...history, ...candidates];
+  let decision: ConversationDecision | null = null;
+  if (intent) {
+    const input = {
+      text: message.text,
+      user,
+      now,
+      addressed,
+      recipient: intent.recipient,
+      operation: intent.operation,
+      preferences,
+      pending,
+      history,
+      candidates,
+      memories,
+      allowed_reactions: reactions,
+      allow_proactive_reply: addressed || allowReply,
+    };
+    if (agentTurn) {
+      const result = await runConversationAgent(
+        { ...input, search_hint: intent.search },
+        { chat, thread },
+      );
+      decision = result.decision;
+      sources.push(...result.sources);
+    } else {
+      decision = await externalCheckpoint("conversation-decision-v2", () =>
+        decideConversation(input),
+      );
+    }
+  }
   logEvent("info", "conversation.decided", {
     status: decision?.action ?? "unavailable",
   });
   if (decision?.action === "skip" || (!decision && !addressed)) return;
-  const sources = [...history, ...candidates];
   if (decision?.action === "react") {
     const source = sources.find((s) => s.ref === decision.source_ref);
     if (
