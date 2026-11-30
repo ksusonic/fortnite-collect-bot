@@ -507,13 +507,15 @@ export async function maybeGatheringMessage(ctx: Context): Promise<boolean> {
   const pending: GatheringPrompt | undefined = message.reply_to_message
     ? state.prompts[message.reply_to_message.message_id]
     : undefined;
+  const botUsername = ctx.me.username?.toLowerCase();
   const mention = (message.entities ?? []).some((entity) =>
     entity.type === "text_mention"
       ? entity.user.id === ctx.me.id
       : entity.type === "mention" &&
+        botUsername !== undefined &&
         message
           .text!.slice(entity.offset, entity.offset + entity.length)
-          .toLowerCase() === `@${ctx.me.username.toLowerCase()}`,
+          .toLowerCase() === `@${botUsername}`,
   );
   const addressed =
     mention ||
