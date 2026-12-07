@@ -19,21 +19,21 @@
     "bot": "tsx --env-file-if-exists=.env src/bot/cli.ts"
   },
   "dependencies": {
-    "@ai-sdk/xai": "^5.0.52",
-    "@sentry/nextjs": "^11.19.0",
+    "@ai-sdk/xai": "^5.0.57",
+    "@sentry/nextjs": "^11.23.0",
     "@vercel/analytics": "^2.0.1",
-    "@vercel/connect": "^2.9.6",
+    "@vercel/connect": "^2.9.8",
     "@vercel/flags-core": "^1.12.0",
     "@vercel/speed-insights": "^2.1.1",
-    "ai": "^7.0.184",
+    "ai": "^7.1.0",
     "grammy": "^1.48.0",
     "mem0ai": "3.3.1",
-    "next": "^16.4.6",
+    "next": "^16.5.0",
     "pg": "^8.23.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "server-only": "^0.0.1",
-    "undici": "^8.13.1",
+    "undici": "^8.14.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -44,8 +44,8 @@
     "@types/react-dom": "^19.2.0",
     "@typescript/native": "npm:typescript@^7.0.2",
     "eslint": "^9.0.0",
-    "eslint-config-next": "^16.4.6",
-    "prettier": "^3.10.1",
+    "eslint-config-next": "^16.5.0",
+    "prettier": "^3.10.2",
     "tsx": "^4.20.0",
     "typescript": "npm:@typescript/typescript6@^6.0.2",
     "vitest": "^5.1.2"
