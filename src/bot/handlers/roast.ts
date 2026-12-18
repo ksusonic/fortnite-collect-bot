@@ -125,17 +125,36 @@ export async function maybeRoast(ctx: Context): Promise<void> {
   const history = await recentSources(chat, thread, now);
   const pending =
     state.pending_user_id === user ? (state.pending_question ?? null) : null;
-  const intent = await externalCheckpoint("conversation-intent-v2", () =>
-    interpretConversation({
-      text: message.text!,
-      user,
-      now,
-      bot: ctx.me.first_name,
-      direct,
-      continuation,
-      pending,
-      history,
-    }),
+  const intent = await externalCheckpoint(
+    "conversation-intent-v2",
+    async () => {
+      const parsed = await interpretConversation({
+        text: message.text!,
+        user,
+        now,
+        bot: ctx.me.first_name,
+        direct,
+        continuation,
+        pending,
+        history,
+      });
+      // Record the route here so already checkpointed nulls keep their original sequence.
+      if (parsed || !agentVersion || !direct) return parsed;
+      logEvent("warn", "conversation.intent_unavailable");
+      if (
+        /(?:запомни|забудь|сохрани|удали|запиши|памят|remember|forget)/iu.test(
+          opening,
+        )
+      )
+        return null;
+      return {
+        addressed: true,
+        recipient: "unknown" as const,
+        operation: "reply" as const,
+        search: { queries: [] },
+        fallback: true,
+      };
+    },
   );
   if (intent?.recipient === "other") return;
   const addressed = direct || intent?.addressed === true;
@@ -351,7 +370,11 @@ export async function maybeRoast(ctx: Context): Promise<void> {
     !addressed,
     decision?.action === "clarify" ? text : null,
   );
-  if (decision?.action === "reply" && intent?.operation === "reply") {
+  if (
+    decision?.action === "reply" &&
+    intent?.operation === "reply" &&
+    !("fallback" in intent)
+  ) {
     const submission = await externalCheckpoint(
       "conversation-mem0-add-v2",
       () =>

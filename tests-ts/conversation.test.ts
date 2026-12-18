@@ -242,7 +242,7 @@ const url = process.env.TEST_DATABASE_URL;
     async function source(id: number, thread = 0) {
       return invocation(chat, () => sourceByRef(chat, thread, `s:${id}`, now));
     }
-    it("honors caption mentions in a muted chat, searches the topic and replays the agent answer once", async () => {
+    it.each([false, true])("caption replay %s", async (fallback) => {
       await invocation(chat, async () => {
         await raw(
           `INSERT INTO roast_profiles(chat_id,preferences) VALUES($1,'{"proactive":false}')`,
@@ -300,12 +300,16 @@ const url = process.env.TEST_DATABASE_URL;
         ],
       });
       mocks.agentModel.mockReturnValue(model);
-      mocks.intent.mockResolvedValue({
-        addressed: true,
-        recipient: "bot",
-        operation: "reply",
-        search: { queries: ["маяк"] },
-      });
+      mocks.intent.mockResolvedValue(
+        fallback
+          ? null
+          : {
+              addressed: true,
+              recipient: "bot",
+              operation: "reply",
+              search: { queries: ["маяк"] },
+            },
+      );
       const caption = "А где был маяк, @fort_bot?";
       const post = update(33, caption, 7, 10);
       post.message!.caption = caption;
@@ -350,6 +354,7 @@ const url = process.env.TEST_DATABASE_URL;
         reply_parameters: { message_id: 1 },
         message_thread_id: 10,
       });
+      if (fallback) expect(mocks.store).not.toHaveBeenCalled();
       expect(sent.text).toContain("&lt;водопада&gt;");
       expect(sent.text).toContain("https://t.me/c/12345/1");
       expect(await invocation(chat, () => executeItem(item, client))).toBe(
@@ -357,6 +362,14 @@ const url = process.env.TEST_DATABASE_URL;
       );
       expect(model.doGenerateCalls).toHaveLength(2);
       expect(calls.filter((c) => c.method === "sendMessage")).toHaveLength(1);
+    });
+    it("does not guess memory operations or answer ambient messages when intent fails", async () => {
+      mocks.intent.mockResolvedValue(null);
+      await run(update(1, "Вечером играем?"), "current");
+      await run(update(2, "Забудь про вечер"), "current");
+      expect(mocks.agentModel).not.toHaveBeenCalled();
+      expect(calls.filter((c) => c.method === "sendMessage")).toHaveLength(1);
+      expect(mocks.remove).not.toHaveBeenCalled();
     });
     it("keeps proactive messages and explicit memory requests outside the agent", async () => {
       await run(update(1, "Десант в сборе"), "current");

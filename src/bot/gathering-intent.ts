@@ -75,9 +75,10 @@ export async function interpretGatheringMessage(input: {
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        model: "grok-3-mini",
+        model: "grok-4.3",
+        reasoning_effort: "none",
         temperature: 0,
-        max_tokens: 1200,
+        max_tokens: 512,
         response_format: { type: "json_object" },
         messages: [
           { role: "system", content: SYSTEM },

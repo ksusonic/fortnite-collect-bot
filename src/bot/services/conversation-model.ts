@@ -15,6 +15,7 @@ async function json(
   system: string,
   data: unknown,
   timeout = 15,
+  mode: "intent" | "json" = "json",
 ): Promise<unknown> {
   const started = performance.now();
   const result = await complete(
@@ -23,6 +24,8 @@ async function json(
       { role: "user", content: JSON.stringify(data) },
     ],
     timeout,
+    1,
+    mode,
   );
   logEvent("info", "conversation.model_completed", {
     duration_ms: Math.round(performance.now() - started),
@@ -138,7 +141,21 @@ remember/forget только при явной просьбе автора к б
 search ищет источники и договорённости с синонимами; для "во сколько" ищи также "буду смогу после к".
 Для "откуда знаешь" используй предыдущий ответ. Временные ограничения вычисляй из now.
 Если поиск не нужен, queries=[]. Не отвечай на сообщение.`,
-      data,
+      {
+        ...data,
+        history: data.history
+          .slice(-10)
+          .map(({ ref, user_id, name, ts, text, forwarded }) => ({
+            ref,
+            user_id,
+            name,
+            ts,
+            forwarded,
+            text: text.slice(0, 400),
+          })),
+      },
+      10,
+      "intent",
     ),
     data.history,
     data.user,
