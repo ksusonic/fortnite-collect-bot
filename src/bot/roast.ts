@@ -1,3 +1,4 @@
+import { logEvent } from "./logging";
 import { gtaReleaseContext } from "./services/gta";
 import { searchMemories } from "./memory";
 import { getRoastState } from "./storage";
@@ -12,7 +13,7 @@ import {
 export const TELEGRAM_MAX_MESSAGE_LEN = 4096;
 const HISTORY_SIZE = 30;
 const HISTORY_TTL = 43200;
-const MODEL = "grok-3-mini";
+
 const REQUEST_TIMEOUT = 45;
 export interface HistoryEntry {
   role: "user" | "assistant";
@@ -162,6 +163,7 @@ export async function complete(
   messages: Turn[],
   timeoutSeconds: number,
   attempts = 1,
+  mode: "intent" | "json" | "text" = "text",
 ): Promise<string | null> {
   let token: string;
   try {
@@ -169,9 +171,13 @@ export async function complete(
       subject: { type: "app" },
     });
   } catch {
+    logEvent("warn", "grok.token_failed");
     return null;
   }
-  if (!token) return null;
+  if (!token) {
+    logEvent("warn", "grok.token_missing");
+    return null;
+  }
   for (let attempt = 0; attempt < attempts; attempt++) {
     try {
       const response = await scopedFetch(
@@ -183,15 +189,20 @@ export async function complete(
             "Content-Type": "application/json",
           },
           body: JSON.stringify({
-            model: MODEL,
-            temperature: 1.3,
-            max_tokens: 2000,
+            model: mode === "intent" ? "grok-4.3" : "grok-4.7",
+            reasoning_effort: mode === "intent" ? "none" : "low",
+            temperature: mode === "intent" ? 0 : 0.8,
+            max_tokens: mode === "intent" ? 512 : 2000,
+            ...(mode !== "text"
+              ? { response_format: { type: "json_object" } }
+              : {}),
             messages,
           }),
           signal: AbortSignal.timeout(timeoutSeconds * 1000),
         },
       );
       if (!response.ok) {
+        logEvent("warn", "grok.http_failed", { http_status: response.status });
         if (
           (response.status === 429 || response.status >= 500) &&
           attempt + 1 < attempts
@@ -206,8 +217,11 @@ export async function complete(
       const payload = (await response.json()) as {
         choices?: { message?: { content?: string } }[];
       };
-      return payload.choices?.[0]?.message?.content?.trim() || null;
+      const text = payload.choices?.[0]?.message?.content?.trim();
+      if (!text) logEvent("warn", "grok.empty_response");
+      return text || null;
     } catch {
+      logEvent("warn", "grok.request_failed");
       return null;
     }
   }
@@ -277,6 +291,7 @@ export async function generateRoastDecision(
     ],
     addressed ? REQUEST_TIMEOUT : 10,
     addressed ? 2 : 1,
+    "json",
   );
   if (!rawDecision) return null;
   try {

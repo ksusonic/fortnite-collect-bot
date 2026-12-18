@@ -89,6 +89,11 @@ it("does not duplicate the target message in generated dialog", async () => {
     ),
   ).toEqual({ action: "reply", text: "joke" });
   const payload = JSON.parse(fetcher.mock.calls[0]![1].body);
+  expect(payload).toMatchObject({
+    model: "grok-4.7",
+    reasoning_effort: "low",
+    response_format: { type: "json_object" },
+  });
   expect(tokenMock).toHaveBeenCalledWith("grok/fortnite-collect-bot", {
     subject: { type: "app" },
   });
@@ -112,7 +117,10 @@ it("degrades optional Grok without leaking token acquisition errors", async () =
     error = vi.spyOn(console, "error");
   expect(await complete([], 10)).toBeNull();
   expect(fetcher).not.toHaveBeenCalled();
-  expect(warn).not.toHaveBeenCalled();
+  expect(warn).toHaveBeenCalledExactlyOnceWith(
+    expect.stringContaining('"event":"grok.token_failed"'),
+  );
+  expect(JSON.stringify(warn.mock.calls)).not.toContain("secret-token");
   expect(error).not.toHaveBeenCalled();
   warn.mockRestore();
   error.mockRestore();
@@ -155,5 +163,22 @@ it("injects relevant memory as data and keeps the current user turn last", async
   expect(messages.at(-1)).toEqual({
     role: "user",
     content: "Сообщение от one: play?",
+  });
+});
+
+it("bounds intent classification independently of chat generation", async () => {
+  const fetcher = vi
+    .fn()
+    .mockResolvedValue(
+      Response.json({ choices: [{ message: { content: "{}" } }] }),
+    );
+  vi.stubGlobal("fetch", fetcher);
+  await complete([], 10, 1, "intent");
+  expect(JSON.parse(fetcher.mock.calls[0]![1].body)).toMatchObject({
+    model: "grok-4.3",
+    reasoning_effort: "none",
+    temperature: 0,
+    max_tokens: 512,
+    response_format: { type: "json_object" },
   });
 });

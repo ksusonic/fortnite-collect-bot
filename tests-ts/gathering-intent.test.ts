@@ -49,6 +49,12 @@ describe("bounded Grok gathering classification", () => {
       subject: { type: "app" },
     });
     const body = JSON.parse(mocks.fetch.mock.calls[0]![1].body);
+    expect(body).toMatchObject({
+      model: "grok-4.3",
+      reasoning_effort: "none",
+      temperature: 0,
+      max_tokens: 512,
+    });
     expect(body.response_format).toEqual({ type: "json_object" });
     expect(JSON.parse(body.messages[1].content)).toMatchObject({
       moscow_time: "16:00",
