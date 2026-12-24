@@ -213,10 +213,13 @@ export async function executeItem(item: Item, bot: Bot): Promise<string> {
       if (item.kind === "update")
         await bot.handleUpdate(item.payload as unknown as Update);
       else if (item.kind === "conversation-memory") {
-        await extractConversationMemory(
-          item.chat_id!,
-          Number(item.payload.now),
-        );
+        // Deletion retries must not wait for, or consume, the AI batch cadence.
+        // Old queued items have no skipExtraction field and replay as before.
+        if (item.payload.skipExtraction !== true)
+          await extractConversationMemory(
+            item.chat_id!,
+            Number(item.payload.now),
+          );
         await retryMemoryDeletions(item.chat_id!, Number(item.payload.now));
       } else if (item.kind === "gathering")
         await gatheringTick(bot, Number(item.payload.message_id));

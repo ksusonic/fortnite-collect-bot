@@ -128,6 +128,17 @@ export async function maybeRoast(ctx: Context): Promise<void> {
   const intent = await externalCheckpoint(
     "conversation-intent-v2",
     async () => {
+      // One ambient classification per half-hour bucket per group. Explicit
+      // mentions/continuations and recorded checkpoints retain their behavior.
+      const interval = Math.max(1800, policy.intervals[preferences.frequency]);
+      if (
+        agentVersion &&
+        !direct &&
+        !continuation &&
+        state.evaluated_at != null &&
+        Math.floor(now / interval) === Math.floor(state.evaluated_at / interval)
+      )
+        return null;
       const parsed = await interpretConversation({
         text: message.text!,
         user,

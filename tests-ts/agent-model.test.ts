@@ -1,18 +1,21 @@
 import { beforeEach, expect, it, vi } from "vitest";
-import { getToken } from "@vercel/connect";
+import { getGrokToken } from "../src/bot/services/grok-token";
 import { scopedFetch } from "../src/bot/transport";
 import {
   agentProviderOptions,
   createAgentModel,
 } from "../src/bot/services/agent-model";
 
-vi.mock("@vercel/connect", () => ({ getToken: vi.fn() }));
+vi.mock("../src/bot/services/grok-token", () => ({
+  getGrokToken: vi.fn(),
+  invalidateGrokToken: vi.fn(),
+}));
 vi.mock("../src/bot/transport", () => ({ scopedFetch: vi.fn() }));
 
 beforeEach(() => vi.resetAllMocks());
 
 it("uses the app connector lazily for stateless native tool calls", async () => {
-  vi.mocked(getToken).mockResolvedValue("test-connector-token");
+  vi.mocked(getGrokToken).mockResolvedValue("test-connector-token");
   vi.mocked(scopedFetch).mockResolvedValue(
     Response.json({
       object: "response",
@@ -30,7 +33,7 @@ it("uses the app connector lazily for stateless native tool calls", async () => 
     }),
   );
   const model = createAgentModel();
-  expect(getToken).not.toHaveBeenCalled();
+  expect(getGrokToken).not.toHaveBeenCalled();
   expect(scopedFetch).not.toHaveBeenCalled();
   const result = await model.doGenerate({
     prompt: [{ role: "user", content: [{ type: "text", text: "Кто готов?" }] }],
@@ -41,9 +44,7 @@ it("uses the app connector lazily for stateless native tool calls", async () => 
   });
   const [url, init] = vi.mocked(scopedFetch).mock.calls[0]!;
   expect(url).toBe("https://api.x.ai/v1/responses");
-  expect(getToken).toHaveBeenCalledWith("grok/fortnite-collect-bot", {
-    subject: { type: "app" },
-  });
+  expect(getGrokToken).toHaveBeenCalledWith("conversation-agent");
   expect(new Headers(init?.headers).get("Authorization")).toBe(
     "Bearer test-connector-token",
   );
@@ -66,8 +67,8 @@ it.each(["empty", "failed"])(
   "reports an unavailable %s connector before sending chat data",
   async (outcome) => {
     if (outcome === "failed")
-      vi.mocked(getToken).mockRejectedValue(new Error("sensitive details"));
-    else vi.mocked(getToken).mockResolvedValue("");
+      vi.mocked(getGrokToken).mockRejectedValue(new Error("sensitive details"));
+    else vi.mocked(getGrokToken).mockResolvedValue("");
     await expect(createAgentModel().doGenerate({ prompt: [] })).rejects.toEqual(
       Error("Grok connection unavailable"),
     );

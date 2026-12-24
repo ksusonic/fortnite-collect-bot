@@ -1,4 +1,4 @@
-import { getToken } from "@vercel/connect";
+import { getGrokToken, invalidateGrokToken } from "./services/grok-token";
 import { scopedFetch } from "./transport";
 import {
   clock,
@@ -63,11 +63,12 @@ export async function interpretGatheringMessage(input: {
   now: number;
   participating: boolean;
   passed: boolean;
+  ambient?: boolean;
 }): Promise<GatheringDecision | null> {
   try {
-    const token = await getToken("grok/fortnite-collect-bot", {
-      subject: { type: "app" },
-    });
+    const token = await getGrokToken(
+      input.ambient ? "gathering-ambient" : "gathering",
+    );
     const response = await scopedFetch("https://api.x.ai/v1/chat/completions", {
       method: "POST",
       headers: {
@@ -100,6 +101,7 @@ export async function interpretGatheringMessage(input: {
       signal: AbortSignal.timeout(12000),
     });
     if (!response.ok) {
+      if (response.status === 401) invalidateGrokToken(token);
       await response.body?.cancel();
       return null;
     }

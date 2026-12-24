@@ -2,7 +2,11 @@ import { logEvent } from "./logging";
 import { gtaReleaseContext } from "./services/gta";
 import { searchMemories } from "./memory";
 import { getRoastState } from "./storage";
-import { getToken } from "@vercel/connect";
+import {
+  getGrokToken,
+  invalidateGrokToken,
+  type GrokPurpose,
+} from "./services/grok-token";
 import { scopedFetch } from "./transport";
 import {
   parseRoastDecision,
@@ -164,12 +168,11 @@ export async function complete(
   timeoutSeconds: number,
   attempts = 1,
   mode: "intent" | "json" | "text" = "text",
+  purpose: GrokPurpose = "conversation-decision",
 ): Promise<string | null> {
   let token: string;
   try {
-    token = await getToken("grok/fortnite-collect-bot", {
-      subject: { type: "app" },
-    });
+    token = await getGrokToken(purpose);
   } catch {
     logEvent("warn", "grok.token_failed");
     return null;
@@ -202,6 +205,8 @@ export async function complete(
         },
       );
       if (!response.ok) {
+        if (response.status === 401) invalidateGrokToken(token);
+        await response.body?.cancel();
         logEvent("warn", "grok.http_failed", { http_status: response.status });
         if (
           (response.status === 429 || response.status >= 500) &&
@@ -292,6 +297,7 @@ export async function generateRoastDecision(
     addressed ? REQUEST_TIMEOUT : 10,
     addressed ? 2 : 1,
     "json",
+    addressed ? "legacy-roast" : "proactive-legacy",
   );
   if (!rawDecision) return null;
   try {
@@ -310,6 +316,9 @@ export async function generateTeamStatsRoast(
       { role: "user", content: facts },
     ],
     REQUEST_TIMEOUT,
+    1,
+    "text",
+    "stats",
   );
 }
 export async function generateFortHeader(
@@ -330,6 +339,9 @@ export async function generateFortHeader(
       },
     ],
     10,
+    1,
+    "text",
+    "header",
   );
   if (!reply) return null;
   const line = reply.split(/\r?\n/)[0]!.trim();
