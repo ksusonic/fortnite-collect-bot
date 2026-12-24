@@ -4,7 +4,10 @@ import {
   validateGatheringIntent,
 } from "../src/bot/gathering-intent";
 const mocks = vi.hoisted(() => ({ token: vi.fn(), fetch: vi.fn() }));
-vi.mock("@vercel/connect", () => ({ getToken: mocks.token }));
+vi.mock("../src/bot/services/grok-token", () => ({
+  getGrokToken: mocks.token,
+  invalidateGrokToken: vi.fn(),
+}));
 vi.mock("../src/bot/transport", () => ({ scopedFetch: mocks.fetch }));
 const now = Date.parse("2026-10-21T16:00:00+03:00") / 1000;
 beforeEach(() => {
@@ -45,9 +48,7 @@ describe("bounded Grok gathering classification", () => {
       confirm: false,
       rejoin: false,
     });
-    expect(mocks.token).toHaveBeenCalledWith("grok/fortnite-collect-bot", {
-      subject: { type: "app" },
-    });
+    expect(mocks.token).toHaveBeenCalledWith("gathering");
     const body = JSON.parse(mocks.fetch.mock.calls[0]![1].body);
     expect(body).toMatchObject({
       model: "grok-4.3",

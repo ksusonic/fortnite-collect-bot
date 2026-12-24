@@ -18,7 +18,10 @@ const state = vi.hoisted(() => ({
 const tokenMock = vi.hoisted(() => vi.fn());
 const memorySearch = vi.hoisted(() => vi.fn());
 vi.mock("../src/bot/memory", () => ({ searchMemories: memorySearch }));
-vi.mock("@vercel/connect", () => ({ getToken: tokenMock }));
+vi.mock("../src/bot/services/grok-token", () => ({
+  getGrokToken: tokenMock,
+  invalidateGrokToken: vi.fn(),
+}));
 vi.mock("../src/bot/transport", () => ({
   scopedFetch: (...args: Parameters<typeof fetch>) => fetch(...args),
 }));
@@ -94,9 +97,7 @@ it("does not duplicate the target message in generated dialog", async () => {
     reasoning_effort: "low",
     response_format: { type: "json_object" },
   });
-  expect(tokenMock).toHaveBeenCalledWith("grok/fortnite-collect-bot", {
-    subject: { type: "app" },
-  });
+  expect(tokenMock).toHaveBeenCalledWith("legacy-roast");
   expect(fetcher.mock.calls[0]![1].headers.Authorization).toBe(
     "Bearer app-token-secret",
   );

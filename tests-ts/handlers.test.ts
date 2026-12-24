@@ -15,8 +15,9 @@ import {
   appendTeamAnalysis,
 } from "../src/bot/handlers";
 
-vi.mock("@vercel/connect", () => ({
-  getToken: vi.fn().mockRejectedValue(new Error("connection missing")),
+vi.mock("../src/bot/services/grok-token", () => ({
+  invalidateGrokToken: vi.fn(),
+  getGrokToken: vi.fn().mockRejectedValue(new Error("connection missing")),
 }));
 vi.mock("../src/bot/storage", () => ({
   maybeCurrent: () => undefined,

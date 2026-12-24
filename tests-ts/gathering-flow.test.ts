@@ -361,6 +361,12 @@ const url = process.env.TEST_DATABASE_URL;
       expect((await current()).ready_players?.has(1)).toBe(false);
       expect((await current()).availability?.get(1)).toBe(at("16:20:00"));
     });
+    it("does not ask Grok to classify unrelated chat from a participant", async () => {
+      await processUpdate(text("/fort 18"));
+      await processUpdate(text("Классный фильм посмотрел"));
+      expect(mocks.intent).not.toHaveBeenCalled();
+      expect(mocks.roast).toHaveBeenCalled();
+    });
     it("accepts newcomers only when addressed and does not accidentally rejoin a passer", async () => {
       await processUpdate(text("/fort 18"));
       await processUpdate(text("зашёл", 2));

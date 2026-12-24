@@ -8,23 +8,34 @@ export async function enqueueConversationMemory(now: number) {
   // At most five new jobs/tick, one batch/chat, all executed by the causal queue.
   const chats = (
     await raw(
-      `SELECT a.chat_id FROM approved_chats a
-    WHERE (EXISTS(SELECT 1 FROM conversation_messages m WHERE m.chat_id=a.chat_id
-      AND NOT m.processed AND NOT m.forgotten AND NOT m.is_bot AND m.user_id>0 AND m.text NOT LIKE '/%' AND m.sent_at>=to_timestamp($1)-interval '30 days')
-      OR EXISTS(SELECT 1 FROM conversation_memory_deletions d WHERE d.chat_id=a.chat_id AND NOT d.complete AND d.attempts<6 AND d.retry_at<=to_timestamp($1)))
-    AND NOT EXISTS(SELECT 1 FROM conversation_state s WHERE s.chat_id=a.chat_id AND s.thread_id=0 AND s.extracted_at>to_timestamp($1)-interval '10 minutes')
-    AND NOT EXISTS(SELECT 1 FROM work_items w WHERE w.chat_id=a.chat_id AND w.kind='conversation-memory' AND w.status<>'complete')
-    ORDER BY a.chat_id LIMIT 5`,
+      `WITH candidates AS (
+       SELECT a.chat_id,
+        COALESCE((
+          SELECT count(*)>=20 OR min(sent_at)<=to_timestamp($1)-interval '2 hours'
+          FROM (SELECT m.sent_at FROM conversation_messages m WHERE m.chat_id=a.chat_id
+                AND NOT m.processed AND NOT m.forgotten AND NOT m.is_bot AND NOT m.forwarded
+                AND m.user_id>0 AND m.text NOT LIKE '/%' AND m.sent_at>=to_timestamp($1)-interval '30 days'
+                ORDER BY m.sent_at LIMIT 20) pending
+        ),false) AND NOT EXISTS(SELECT 1 FROM conversation_state s WHERE s.chat_id=a.chat_id
+             AND s.thread_id=0 AND s.extracted_at>to_timestamp($1)-interval '2 hours') AS extract_due,
+        EXISTS(SELECT 1 FROM conversation_memory_deletions d WHERE d.chat_id=a.chat_id
+               AND NOT d.complete AND d.attempts<6 AND d.retry_at<=to_timestamp($1)) AS delete_due
+       FROM approved_chats a
+       WHERE NOT EXISTS(SELECT 1 FROM work_items w WHERE w.chat_id=a.chat_id
+                         AND w.kind='conversation-memory' AND w.status<>'complete')
+      )
+      SELECT chat_id,extract_due FROM candidates WHERE extract_due OR delete_due
+      ORDER BY delete_due DESC,chat_id LIMIT 5`,
       [now],
     )
   ).rows;
-  for (const { chat_id: chat } of chats)
+  for (const { chat_id: chat, extract_due } of chats)
     await raw(
       `INSERT INTO work_items(id,kind,chat_id,payload,conversation_version) VALUES($1,'conversation-memory',$2,$3,2) ON CONFLICT DO NOTHING`,
       [
         `memory:${chat}:${Math.floor(now / 600)}`,
         chat,
-        JSON.stringify({ now }),
+        JSON.stringify({ now, skipExtraction: !extract_due }),
       ],
     );
 }

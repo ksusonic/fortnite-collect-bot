@@ -1,5 +1,6 @@
 import { gtaReleaseContext } from "./gta";
 import { logEvent } from "../logging";
+import type { GrokPurpose } from "./grok-token";
 import {
   CONVERSATION_REACTIONS,
   type ConversationReaction,
@@ -16,6 +17,7 @@ async function json(
   data: unknown,
   timeout = 15,
   mode: "intent" | "json" = "json",
+  purpose: GrokPurpose = "conversation-decision",
 ): Promise<unknown> {
   const started = performance.now();
   const result = await complete(
@@ -26,6 +28,7 @@ async function json(
     timeout,
     1,
     mode,
+    purpose,
   );
   logEvent("info", "conversation.model_completed", {
     duration_ms: Math.round(performance.now() - started),
@@ -156,6 +159,9 @@ search ищет источники и договорённости с синон
       },
       10,
       "intent",
+      data.direct || data.continuation
+        ? "conversation-intent"
+        : "proactive-intent",
     ),
     data.history,
     data.user,
@@ -345,6 +351,8 @@ export async function decideConversation(
     conversationInstructions(data.now),
     data,
     data.addressed ? 35 : 10,
+    "json",
+    data.addressed ? "conversation-decision" : "proactive-decision",
   );
   return parseConversationDecision(
     result,
@@ -403,6 +411,9 @@ export async function extractFacts(
 Если нельзя определить срок временного плана, пропусти его. Старые отменённые/исправленные планы не сохраняй.
 Формат {"facts":[{"source_ref":"s:42","content":"факт","expires_at":null}]}; если нечего сохранять, facts=[].`,
     { now, sources },
+    15,
+    "json",
+    "memory",
   );
   return result === null ? null : parseExtractedFacts(result, sources, now);
 }

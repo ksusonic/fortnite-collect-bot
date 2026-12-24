@@ -371,6 +371,17 @@ const url = process.env.TEST_DATABASE_URL;
       expect(calls.filter((c) => c.method === "sendMessage")).toHaveLength(1);
       expect(mocks.remove).not.toHaveBeenCalled();
     });
+    it("limits ambient v3 classifiers to a half-hour bucket but preserves explicit requests", async () => {
+      await run(update(1, "Победа"), "current");
+      vi.mocked(Date.now).mockReturnValue((now + 301) * 1000);
+      await run(update(2, "Новый разговор", 8), "current");
+      expect(mocks.intent).toHaveBeenCalledTimes(1);
+      await run(update(3, "Грок, привет", 8), "current");
+      expect(mocks.intent).toHaveBeenCalledTimes(2);
+      vi.mocked(Date.now).mockReturnValue((now + 1801) * 1000);
+      await run(update(4, "Ещё победа", 9), "current");
+      expect(mocks.intent).toHaveBeenCalledTimes(3);
+    });
     it("keeps proactive messages and explicit memory requests outside the agent", async () => {
       await run(update(1, "Десант в сборе"), "current");
       expect(mocks.decision).toHaveBeenCalledOnce();
@@ -776,7 +787,35 @@ const url = process.env.TEST_DATABASE_URL;
             raw("SELECT id FROM work_items WHERE kind='conversation-memory'"),
           )
         ).rows,
+      ).toHaveLength(0);
+      await invocation(chat, () => enqueueConversationMemory(now + 7802));
+      expect(
+        (
+          await invocation(chat, () =>
+            raw("SELECT id FROM work_items WHERE kind='conversation-memory'"),
+          )
+        ).rows,
       ).toHaveLength(1);
+    });
+    it("schedules due deletion retries without spending an extraction batch", async () => {
+      await run(update(1, "Обычно после девяти"));
+      await invocation(chat, () => extractConversationMemory(chat, now));
+      await invocation(chat, async () => {
+        await raw(
+          `INSERT INTO conversation_memory_deletions(chat_id,user_id,epoch,retry_at) VALUES($1,7,0,to_timestamp($2))`,
+          [chat, now + 60],
+        );
+        await enqueueConversationMemory(now + 61);
+        const item = (
+          await raw<Parameters<typeof executeItem>[0]>(
+            "SELECT id,kind,chat_id,status,payload FROM work_items WHERE kind='conversation-memory'",
+          )
+        ).rows[0]!;
+        expect(item.payload.skipExtraction).toBe(true);
+        expect(await executeItem(item, bot())).toBe("complete");
+      });
+      expect(mocks.extract).toHaveBeenCalledOnce();
+      expect(mocks.remove).toHaveBeenCalledWith(chat, 7, 0);
     });
     it("filters expired history immediately, retains lasting facts and isolates topics/chats/authors", async () => {
       await run(update(1, "Люблю скуады"));

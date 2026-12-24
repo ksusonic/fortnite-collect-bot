@@ -3,6 +3,7 @@ import * as db from "../db";
 import * as messages from "../messages";
 import * as roast from "../roast";
 import { interpretGatheringMessage } from "../gathering-intent";
+import { mayConcernGathering } from "../services/grok-prefilter";
 import {
   changePlayer,
   clock,
@@ -552,12 +553,16 @@ export async function maybeGatheringMessage(ctx: Context): Promise<boolean> {
           action: "set_time" as const,
           at: Number.isFinite(parsed) ? parsed : -1,
         };
+      // Keep this inside the existing checkpoint: committed decisions replay unchanged.
+      if (!addressed && !mayConcernGathering(message.text!))
+        return { action: "ignore" as const };
       return interpretGatheringMessage({
         text: message.text!,
         reply: message.reply_to_message?.text,
         now,
         participating,
         passed,
+        ambient: !addressed,
       });
     },
   );
